@@ -1,0 +1,29 @@
+[
+  {
+    "id": "bottle",
+    "title": "Plastic Bottle",
+    "file": "/models/bottle.onnx",
+    "size": 320,
+    "labels": [
+      "plastic-bottle"
+    ]
+  },
+  {
+    "id": "can",
+    "title": "Tin Can",
+    "file": "/models/can.onnx",
+    "size": 320,
+    "labels": [
+      "tin-can"
+    ]
+  },
+  {
+    "id": "cardboard",
+    "title": "Cardboard",
+    "file": "/models/cardboard.onnx",
+    "size": 320,
+    "labels": [
+      "box"
+    ]
+  }
+]

@@ -4,6 +4,8 @@ const $ = id => document.getElementById(id);
 const controls = $("detector"), picker = $("photo"), preview = $("result");
 let models = [], photo = null, busy = false, imageTicket = 0;
 let sb = null;
+let currentUser = null;
+let currentRole = "guest";
 let currentImageName = "";
 let historyRows = [];
 let hasRenderedBoxes = false;
@@ -12,8 +14,6 @@ let cameraLoopActive = false;
 let cameraBoxes = [];
 let cameraInferBusy = false;
 let cameraLastMs = 0;
-
-// Offscreen canvas so Detector.run() always receives a decoded Image with naturalWidth/naturalHeight
 const captureCanvas = document.createElement("canvas");
 
 async function initSupabase() {
@@ -24,12 +24,97 @@ async function initSupabase() {
     if (supabaseUrl && supabasePublishableKey && window.supabase) {
       sb = window.supabase.createClient(supabaseUrl, supabasePublishableKey);
       console.log("Supabase connected!");
-    } else {
-      console.warn("Supabase env vars or CDN script missing.");
     }
   } catch (err) {
     console.error("Supabase init error:", err);
   }
+}
+
+async function refreshAuthUI() {
+  const label = $("auth-user-label");
+  const logoutBtn = $("auth-logout");
+  const authPanel = $("auth-panel");
+  const adminPanel = $("admin-panel");
+  if (!sb) return;
+  const { data } = await sb.auth.getUser();
+  currentUser = data?.user || null;
+  if (!currentUser) {
+    currentRole = "guest";
+    if (label) label.textContent = "Not signed in";
+    if (logoutBtn) logoutBtn.hidden = true;
+    if (authPanel) authPanel.hidden = false;
+    if (adminPanel) adminPanel.hidden = true;
+    return;
+  }
+  const { data: profile } = await sb.from("profiles").select("role").eq("id", currentUser.id).maybeSingle();
+  currentRole = profile?.role || "user";
+  if (label) label.textContent = `${currentUser.email} (${currentRole})`;
+  if (logoutBtn) logoutBtn.hidden = false;
+  if (authPanel) authPanel.hidden = true;
+  if (adminPanel) adminPanel.hidden = currentRole !== "admin";
+  if (currentRole === "admin") await loadAdminUsers();
+}
+
+async function handleLogin() {
+  if (!sb) return;
+  const email = ($("auth-email").value || "").trim();
+  const password = $("auth-password").value || "";
+  $("auth-status").textContent = "Logging in…";
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) { $("auth-status").textContent = error.message; return; }
+  $("auth-status").textContent = "";
+  await refreshAuthUI();
+}
+
+async function handleSignup() {
+  if (!sb) return;
+  const email = ($("auth-email").value || "").trim();
+  const password = $("auth-password").value || "";
+  $("auth-status").textContent = "Creating account…";
+  const { data, error } = await sb.auth.signUp({ email, password });
+  if (error) { $("auth-status").textContent = error.message; return; }
+  if (data?.user) {
+    await sb.from("profiles").upsert({ id: data.user.id, email: data.user.email, role: "user" });
+  }
+  $("auth-status").textContent = "Account created! If email confirmation is on, check your inbox; otherwise log in.";
+  await refreshAuthUI();
+}
+
+async function handleLogout() {
+  if (!sb) return;
+  await sb.auth.signOut();
+  await refreshAuthUI();
+}
+
+async function loadAdminUsers() {
+  const statusEl = $("admin-status");
+  const tbody = $("admin-users-body");
+  if (!sb || currentRole !== "admin" || !tbody) return;
+  statusEl.textContent = "Loading users…";
+  const { data, error } = await sb.from("profiles").select("id, email, role, created_at").order("created_at", { ascending: false });
+  if (error) { statusEl.textContent = "Error: " + error.message; return; }
+  tbody.replaceChildren();
+  for (const u of (data || [])) {
+    const tr = document.createElement("tr");
+    tr.style.borderBottom = "1px solid rgba(16,57,47,.1)";
+    const tdEmail = document.createElement("td"); tdEmail.style.padding = ".5rem"; tdEmail.textContent = u.email || u.id;
+    const tdRole = document.createElement("td"); tdRole.style.padding = ".5rem"; tdRole.textContent = u.role;
+    const tdDate = document.createElement("td"); tdDate.style.padding = ".5rem"; tdDate.textContent = new Date(u.created_at).toLocaleString();
+    const tdAct = document.createElement("td"); tdAct.style.padding = ".5rem";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const nextRole = u.role === "admin" ? "user" : "admin";
+    btn.textContent = `Make ${nextRole}`;
+    btn.onclick = async () => {
+      const { error: upErr } = await sb.from("profiles").update({ role: nextRole }).eq("id", u.id);
+      if (upErr) { statusEl.textContent = "Update failed: " + upErr.message; return; }
+      await loadAdminUsers();
+    };
+    tdAct.append(btn);
+    tr.append(tdEmail, tdRole, tdDate, tdAct);
+    tbody.append(tr);
+  }
+  statusEl.textContent = `Showing ${(data || []).length} registered account(s).`;
 }
 
 async function saveDetection(modelId, imageName, threshold, boxes, inferenceMs) {
@@ -51,7 +136,6 @@ async function saveDetection(modelId, imageName, threshold, boxes, inferenceMs) 
       inference_ms: Math.round(inferenceMs * 10) / 10
     });
     if (error) console.error("Failed to save detection:", error.message);
-    else console.log("Detection saved to Supabase.");
   } catch (err) {
     console.error("Error saving detection:", err);
   }
@@ -115,20 +199,16 @@ function renderHistory() {
   const statusEl = $("history-status");
   const tbody = $("history-body");
   if (!statusEl || !tbody) return;
-
   const query = ($("history-search")?.value || "").trim().toLowerCase();
   const modelFilter = $("history-model-filter")?.value || "";
-
   const filtered = historyRows.filter(row => {
     if (modelFilter && row.model_id !== modelFilter) return false;
     if (!query) return true;
     const hay = `${row.image_name || ""} ${row.model_id || ""} ${formatSummary(row)}`.toLowerCase();
     return hay.includes(query);
   });
-
   tbody.replaceChildren();
   updateStats(filtered);
-
   if (!historyRows.length) {
     statusEl.textContent = "No saved detections yet. Run a detection above to add one!";
     return;
@@ -137,7 +217,6 @@ function renderHistory() {
     statusEl.textContent = "No records match your search/filter.";
     return;
   }
-
   for (const row of filtered) {
     const tr = document.createElement("tr");
     tr.style.borderBottom = "1px solid rgba(16,57,47,.1)";
@@ -157,10 +236,7 @@ function renderHistory() {
 async function loadHistory() {
   const statusEl = $("history-status");
   if (!statusEl) return;
-  if (!sb) {
-    statusEl.textContent = "Database not connected yet.";
-    return;
-  }
+  if (!sb) { statusEl.textContent = "Database not connected yet."; return; }
   statusEl.textContent = "Loading history…";
   try {
     const { data, error } = await sb
@@ -170,7 +246,6 @@ async function loadHistory() {
       .limit(100);
     if (error) throw error;
     historyRows = data || [];
-
     const filterSelect = $("history-model-filter");
     if (filterSelect) {
       const prev = filterSelect.value;
@@ -181,7 +256,6 @@ async function loadHistory() {
     }
     renderHistory();
   } catch (err) {
-    console.error("Failed to load history:", err);
     statusEl.textContent = "Could not load history: " + err.message;
   }
 }
@@ -224,6 +298,9 @@ function lock() {
   $("detect").disabled = busy || !models.length || !photo;
   const dlBtn = $("download-image");
   if (dlBtn) dlBtn.disabled = busy || !hasRenderedBoxes || preview.hidden;
+  const batchBtn = $("run-batch");
+  const batchInput = $("batch-photos");
+  if (batchBtn && batchInput) batchBtn.disabled = busy || !models.length || !(batchInput.files && batchInput.files.length);
   $("samples").querySelectorAll("button").forEach(button => button.disabled = busy);
 }
 
@@ -234,26 +311,21 @@ function color(label) {
   return palette[n];
 }
 
-function display(boxes, source = photo, updateList = true) {
-  if (updateList) {
-    $("list").replaceChildren();
-    $("count").textContent = boxes.length + (boxes.length === 1 ? " object" : " objects");
-  }
-  if (!source) { hasRenderedBoxes = false; return; }
+function drawOnCanvas(canvas, source, boxes) {
   const w = source.naturalWidth || source.videoWidth || source.width;
   const h = source.naturalHeight || source.videoHeight || source.height;
   if (!w || !h) return;
   const ratio = Math.min(1, 1600 / Math.max(w, h));
   const targetW = Math.max(1, Math.round(w * ratio));
   const targetH = Math.max(1, Math.round(h * ratio));
-  if (preview.width !== targetW || preview.height !== targetH) {
-    preview.width = targetW;
-    preview.height = targetH;
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
   }
-  const ctx = preview.getContext("2d");
-  ctx.drawImage(source, 0, 0, preview.width, preview.height);
-  const sx = preview.width / w, sy = preview.height / h;
-  const font = Math.max(15, Math.round(Math.max(preview.width, preview.height) / 35));
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const sx = canvas.width / w, sy = canvas.height / h;
+  const font = Math.max(15, Math.round(Math.max(canvas.width, canvas.height) / 35));
   ctx.font = "bold " + font + "px sans-serif"; ctx.lineWidth = Math.max(3, font / 5);
   for (const box of boxes) {
     const ink = color(box.label);
@@ -263,11 +335,24 @@ function display(boxes, source = photo, updateList = true) {
     ctx.strokeStyle = ink;
     ctx.strokeRect(x, y, (box.right - box.left) * sx, (box.bottom - box.top) * sy);
     const textWidth = ctx.measureText(text).width + 10;
-    const tx = Math.max(0, Math.min(x, preview.width - textWidth));
+    const tx = Math.max(0, Math.min(x, canvas.width - textWidth));
     const ty = Math.max(0, y - font - 7);
     ctx.fillStyle = ink; ctx.fillRect(tx, ty, textWidth, font + 6);
     ctx.fillStyle = "#132c25"; ctx.fillText(text, tx + 5, ty + font);
-    if (updateList) {
+  }
+}
+
+function display(boxes, source = photo, updateList = true) {
+  if (updateList) {
+    $("list").replaceChildren();
+    $("count").textContent = boxes.length + (boxes.length === 1 ? " object" : " objects");
+  }
+  if (!source) { hasRenderedBoxes = false; return; }
+  drawOnCanvas(preview, source, boxes);
+  if (updateList) {
+    for (const box of boxes) {
+      const ink = color(box.label);
+      const percent = Math.round(box.score * 100) + "%";
       const li = document.createElement("li"), dot = document.createElement("span");
       dot.className = "dot"; dot.style.backgroundColor = ink;
       li.append(dot, document.createTextNode(box.label));
@@ -279,6 +364,62 @@ function display(boxes, source = photo, updateList = true) {
     }
   }
   hasRenderedBoxes = true;
+}
+
+async function runBatchDetection() {
+  const files = Array.from($("batch-photos").files || []);
+  if (!files.length || busy || !models.length) return;
+  busy = true; lock();
+  const section = $("batch-section");
+  const grid = $("batch-results");
+  section.hidden = false;
+  grid.replaceChildren();
+  const threshold = Number($("confidence").value) / 100;
+  const selection = controls.value === "*" ? models : models.filter(m => m.id === controls.value);
+
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      $("status").textContent = `Batch ${i + 1}/${files.length}: processing ${file.name}…`;
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      URL.revokeObjectURL(url);
+
+      const t0 = performance.now();
+      const boxes = [];
+      for (const model of selection) {
+        boxes.push(...await Detector.run(img, model, threshold));
+      }
+      const elapsedMs = performance.now() - t0;
+      boxes.sort((a, b) => b.score - a.score);
+
+      const card = document.createElement("div");
+      card.style.cssText = "border:1px solid rgba(16,57,47,.2); border-radius:8px; padding:.6rem; background:#fff;";
+      const title = document.createElement("div");
+      title.style.cssText = "font-weight:bold; font-size:.9rem; margin-bottom:.4rem; word-break:break-word;";
+      title.textContent = file.name;
+      const c = document.createElement("canvas");
+      c.style.cssText = "width:100%; height:auto; border-radius:4px; display:block;";
+      drawOnCanvas(c, img, boxes);
+      const meta = document.createElement("p");
+      meta.style.cssText = "font-size:.84rem; margin:.45rem 0 0;";
+      meta.textContent = boxes.length
+        ? `${boxes.length} object(s): ${boxes.map(b => `${b.label} (${Math.round(b.score * 100)}%)`).join(", ")} — ${Math.round(elapsedMs)} ms`
+        : `No objects met this threshold (${Math.round(elapsedMs)} ms)`;
+      card.append(title, c, meta);
+      grid.append(card);
+
+      await saveDetection(controls.value, file.name, threshold, boxes, elapsedMs);
+    }
+    $("status").textContent = `Batch complete: ${files.length} image(s) processed.`;
+    await loadHistory();
+  } catch (e) {
+    $("status").textContent = "Batch detection failed: " + e.message;
+  } finally {
+    busy = false; lock();
+  }
 }
 
 function stopCamera() {
@@ -316,17 +457,13 @@ async function toggleCamera() {
     $("camera-toggle").textContent = "Stop live camera";
     $("status").textContent = "Live camera active — detecting in background…";
 
-    // Smooth 30-60 FPS render loop (never blocks on AI)
     const renderFrame = () => {
       if (!cameraLoopActive) return;
-      if (video.readyState >= 2) {
-        display(cameraBoxes, video, false);
-      }
+      if (video.readyState >= 2) display(cameraBoxes, video, false);
       requestAnimationFrame(renderFrame);
     };
     requestAnimationFrame(renderFrame);
 
-    // Background AI inference loop using a decoded snapshot Image from offscreen canvas
     const inferFrame = async () => {
       if (!cameraLoopActive) return;
       if (!cameraInferBusy && models.length && video.readyState >= 2) {
@@ -337,23 +474,18 @@ async function toggleCamera() {
           captureCanvas.width = video.videoWidth;
           captureCanvas.height = video.videoHeight;
           captureCanvas.getContext("2d").drawImage(video, 0, 0);
-
           const snap = new Image();
           snap.src = captureCanvas.toDataURL("image/jpeg", 0.85);
           await snap.decode();
-
           const boxes = [];
           const t0 = performance.now();
-          for (const model of selection) {
-            boxes.push(...await Detector.run(snap, model, threshold));
-          }
+          for (const model of selection) boxes.push(...await Detector.run(snap, model, threshold));
           cameraLastMs = Math.round(performance.now() - t0);
           boxes.sort((a, b) => b.score - a.score);
           cameraBoxes = boxes;
           display(cameraBoxes, video, true);
           $("status").textContent = `Live camera (AI: ${cameraLastMs} ms) — ${boxes.length} object(s)`;
         } catch (e) {
-          console.error("Camera detection error:", e);
           $("status").textContent = "Camera detection error: " + e.message;
         } finally {
           cameraInferBusy = false;
@@ -424,25 +556,28 @@ $("detect").addEventListener("click", async () => {
     await saveDetection(controls.value, currentImageName, threshold, boxes, elapsedMs);
     await loadHistory();
   } catch (e) {
-    $("status").textContent = "Detection failed. Check the model file and runtime in Network. " + e.message;
+    $("status").textContent = "Detection failed: " + e.message;
   } finally { busy = false; lock(); }
 });
 
 async function start() {
   await initSupabase();
+  await refreshAuthUI();
   await loadHistory();
-  const refreshBtn = $("refresh-history");
-  if (refreshBtn) refreshBtn.addEventListener("click", loadHistory);
-  const csvBtn = $("export-csv");
-  if (csvBtn) csvBtn.addEventListener("click", exportCsv);
-  const dlBtn = $("download-image");
-  if (dlBtn) dlBtn.addEventListener("click", downloadAnnotatedImage);
-  const camBtn = $("camera-toggle");
-  if (camBtn) camBtn.addEventListener("click", toggleCamera);
-  const searchInput = $("history-search");
-  if (searchInput) searchInput.addEventListener("input", renderHistory);
-  const modelFilter = $("history-model-filter");
-  if (modelFilter) modelFilter.addEventListener("change", renderHistory);
+
+  $("auth-login")?.addEventListener("click", handleLogin);
+  $("auth-signup")?.addEventListener("click", handleSignup);
+  $("auth-logout")?.addEventListener("click", handleLogout);
+  $("refresh-users")?.addEventListener("click", loadAdminUsers);
+  $("batch-photos")?.addEventListener("change", lock);
+  $("run-batch")?.addEventListener("click", runBatchDetection);
+
+  $("refresh-history")?.addEventListener("click", loadHistory);
+  $("export-csv")?.addEventListener("click", exportCsv);
+  $("download-image")?.addEventListener("click", downloadAnnotatedImage);
+  $("camera-toggle")?.addEventListener("click", toggleCamera);
+  $("history-search")?.addEventListener("input", renderHistory);
+  $("history-model-filter")?.addEventListener("change", renderHistory);
 
   try {
     if (!globalThis.ort) throw new Error("Browser runtime missing from /vendor/.");
@@ -453,7 +588,7 @@ async function start() {
     if (!Array.isArray(models) || !models.length) throw new Error("The model list is empty.");
     if (models.length > 1) controls.add(new Option("All listed detectors", "*"));
     for (const m of models) controls.add(new Option(m.title, m.id));
-    $("status").textContent = "Choose a photo, try a sample, or start live camera.";
+    $("status").textContent = "Choose a photo, upload a batch, or start live camera.";
     const res = await fetch("/samples.json");
     if (res.ok) for (const sample of await res.json()) {
       const button = document.createElement("button"); button.type = "button"; button.textContent = sample.title;

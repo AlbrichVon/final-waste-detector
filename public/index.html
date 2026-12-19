@@ -9,14 +9,33 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
-  <header><div class="mast"><span class="mark" aria-hidden="true">▣</span><span>Computer vision lab</span></div></header>
+  <header>
+    <div class="mast" style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+      <div><span class="mark" aria-hidden="true">▣</span><span>Computer vision lab</span></div>
+      <div id="auth-bar" style="display:flex; align-items:center; gap:.5rem; font-size:.9rem; flex-wrap:wrap;">
+        <span id="auth-user-label">Not signed in</span>
+        <button id="auth-logout" type="button" hidden>Log out</button>
+      </div>
+    </div>
+  </header>
   <main>
+    <section id="auth-panel" aria-label="Account login" style="margin-bottom:1.25rem; padding:1rem; border:1px solid rgba(16,57,47,.2); border-radius:8px; background:#f9fbfa;">
+      <div style="display:flex; gap:.6rem; flex-wrap:wrap; align-items:center;">
+        <strong style="margin-right:.25rem;">Account:</strong>
+        <input type="email" id="auth-email" placeholder="Email address" style="padding:.4rem .6rem; min-width:190px;">
+        <input type="password" id="auth-password" placeholder="Password (min 6 chars)" style="padding:.4rem .6rem; min-width:160px;">
+        <button id="auth-login" type="button">Log in</button>
+        <button id="auth-signup" type="button">Sign up</button>
+        <span id="auth-status" style="font-size:.86rem; opacity:.85;"></span>
+      </div>
+    </section>
+
     <h1>Photo detector</h1>
-    <p class="intro">Select a photo or start your live camera to locate objects and read their confidence scores.</p>
+    <p class="intro">Select a photo, upload a batch of images, or start your live camera to locate objects and read their confidence scores.</p>
     <div class="workbench">
       <section class="tools" aria-label="Image and detector controls">
         <label for="detector">Detector</label><select id="detector" disabled></select>
-        <label for="photo">Your photo</label>
+        <label for="photo">Your photo (single)</label>
         <input type="file" id="photo" accept="image/jpeg,image/png,image/webp">
         <p class="small" id="file-name">JPG, PNG or WebP</p>
         <p class="label">Try a sample</p>
@@ -26,6 +45,12 @@
         <button id="detect" class="primary" disabled>Detect objects</button>
         <button id="camera-toggle" type="button" style="margin-top:.5rem;">Start live camera</button>
         <button id="download-image" type="button" disabled style="margin-top:.5rem;">Download annotated image</button>
+
+        <hr style="margin:1rem 0; border:none; border-top:1px solid rgba(16,57,47,.15);">
+        <label for="batch-photos">Batch upload (multiple images)</label>
+        <input type="file" id="batch-photos" accept="image/jpeg,image/png,image/webp" multiple>
+        <button id="run-batch" type="button" style="margin-top:.4rem;" disabled>Run batch detection</button>
+
         <p class="status" id="status" role="status" aria-live="polite">Loading detectors…</p>
       </section>
       <section class="viewer" aria-label="Preview and detections">
@@ -37,6 +62,32 @@
         <div class="results"><div class="result-heading"><h2>Detections</h2><span id="count">0 objects</span></div><ul id="list"></ul></div>
       </section>
     </div>
+
+    <section id="batch-section" hidden style="margin-top:2rem;">
+      <h2>Batch Detection Results</h2>
+      <div id="batch-results" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:1rem; margin-top:.75rem;"></div>
+    </section>
+
+    <section id="admin-panel" hidden style="margin-top:2rem; padding:1rem; border:1px solid rgba(16,57,47,.25); border-radius:8px; background:#f9fbfa;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+        <h2 style="margin:0;">Admin Panel — User Management</h2>
+        <button id="refresh-users" type="button">Refresh users</button>
+      </div>
+      <p id="admin-status" style="font-size:.88rem; opacity:.85; margin:.5rem 0;">Loading users…</p>
+      <div style="overflow-x:auto;">
+        <table style="width:100%; border-collapse:collapse; font-size:.9rem; text-align:left;">
+          <thead>
+            <tr style="border-bottom:1px solid rgba(16,57,47,.25);">
+              <th style="padding:.5rem;">Email</th>
+              <th style="padding:.5rem;">Role</th>
+              <th style="padding:.5rem;">Created</th>
+              <th style="padding:.5rem;">Action</th>
+            </tr>
+          </thead>
+          <tbody id="admin-users-body"></tbody>
+        </table>
+      </div>
+    </section>
 
     <section class="history-panel" aria-label="Detection history" style="margin-top:2rem;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">

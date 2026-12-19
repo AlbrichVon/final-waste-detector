@@ -48,6 +48,17 @@
         <span style="padding:.35rem .7rem; border:1px solid rgba(16,57,47,.25); border-radius:6px;">Avg speed: <strong id="stat-speed">0 ms</strong></span>
       </div>
 
+      <div id="analytics-charts" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:1rem; margin-bottom:1rem;">
+        <div style="padding:.8rem; border:1px solid rgba(16,57,47,.16); border-radius:8px; background:#f9fbfa;">
+          <h3 style="margin:0 0 .5rem; font-size:.95rem;">Runs by Model</h3>
+          <div id="chart-models">No data yet.</div>
+        </div>
+        <div style="padding:.8rem; border:1px solid rgba(16,57,47,.16); border-radius:8px; background:#f9fbfa;">
+          <h3 style="margin:0 0 .5rem; font-size:.95rem;">Objects by Class</h3>
+          <div id="chart-classes">No data yet.</div>
+        </div>
+      </div>
+
       <div style="display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:.75rem;">
         <input type="search" id="history-search" placeholder="Search image or object label…" style="flex:1; min-width:180px; padding:.4rem .6rem;">
         <select id="history-model-filter" style="padding:.4rem .6rem;">

@@ -55,6 +55,30 @@ function formatSummary(row) {
     : `${row.object_count ?? 0} objects`;
 }
 
+function renderBarChart(el, countsObj) {
+  if (!el) return;
+  const entries = Object.entries(countsObj).sort((a, b) => b[1] - a[1]);
+  if (!entries.length) { el.textContent = "No data yet."; return; }
+  const max = Math.max(...entries.map(e => e[1]), 1);
+  el.replaceChildren();
+  for (const [label, count] of entries) {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex; align-items:center; gap:.6rem; margin:.4rem 0; font-size:.86rem;";
+    const name = document.createElement("span");
+    name.style.minWidth = "95px";
+    name.textContent = label;
+    const track = document.createElement("div");
+    track.style.cssText = "flex:1; height:12px; background:rgba(16,57,47,.12); border-radius:6px; overflow:hidden;";
+    const fill = document.createElement("div");
+    fill.style.cssText = `height:100%; width:${Math.round((count / max) * 100)}%; background:#10392f; border-radius:6px;`;
+    track.append(fill);
+    const val = document.createElement("strong");
+    val.textContent = String(count);
+    row.append(name, track, val);
+    el.append(row);
+  }
+}
+
 function updateStats(rows) {
   const runsEl = $("stat-runs"), objEl = $("stat-objects"), spdEl = $("stat-speed");
   if (!runsEl || !objEl || !spdEl) return;
@@ -64,6 +88,19 @@ function updateStats(rows) {
   const validSpeeds = rows.map(r => Number(r.inference_ms)).filter(n => !Number.isNaN(n) && n > 0);
   const avg = validSpeeds.length ? Math.round(validSpeeds.reduce((a, b) => a + b, 0) / validSpeeds.length) : 0;
   spdEl.textContent = `${avg} ms`;
+
+  const byModel = {}, byClass = {};
+  for (const r of rows) {
+    const m = r.model_id || "unknown";
+    byModel[m] = (byModel[m] || 0) + 1;
+    if (Array.isArray(r.detections)) {
+      for (const d of r.detections) {
+        if (d.label) byClass[d.label] = (byClass[d.label] || 0) + 1;
+      }
+    }
+  }
+  renderBarChart($("chart-models"), byModel);
+  renderBarChart($("chart-classes"), byClass);
 }
 
 function renderHistory() {

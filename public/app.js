@@ -3,6 +3,49 @@
 const $ = id => document.getElementById(id);
 const controls = $("detector"), picker = $("photo"), preview = $("result");
 let models = [], photo = null, busy = false, imageTicket = 0;
+let sb = null;
+let currentImageName = "";
+
+async function initSupabase() {
+  try {
+    const res = await fetch("/api/config");
+    if (!res.ok) throw new Error("Failed to load /api/config");
+    const { supabaseUrl, supabasePublishableKey } = await res.json();
+    if (supabaseUrl && supabasePublishableKey && window.supabase) {
+      sb = window.supabase.createClient(supabaseUrl, supabasePublishableKey);
+      console.log("Supabase connected!");
+    } else {
+      console.warn("Supabase env vars or CDN script missing.");
+    }
+  } catch (err) {
+    console.error("Supabase init error:", err);
+  }
+}
+
+async function saveDetection(modelId, imageName, threshold, boxes, inferenceMs) {
+  if (!sb) return;
+  try {
+    const { data: userData } = await sb.auth.getUser();
+    const { error } = await sb.from("detection_history").insert({
+      user_id: userData?.user?.id ?? null,
+      model_id: modelId,
+      image_name: imageName || "uploaded-photo",
+      confidence_threshold: threshold,
+      object_count: boxes.length,
+      detections: boxes.map(b => ({
+        label: b.label,
+        score: Number(b.score.toFixed(4)),
+        model: b.model || modelId,
+        box: [b.left, b.top, b.right, b.bottom]
+      })),
+      inference_ms: Math.round(inferenceMs * 10) / 10
+    });
+    if (error) console.error("Failed to save detection:", error.message);
+    else console.log("Detection saved to Supabase.");
+  } catch (err) {
+    console.error("Error saving detection:", err);
+  }
+}
 
 function lock() {
   controls.disabled = busy || !models.length;
@@ -17,6 +60,7 @@ function color(label) {
   const n = example[label] ?? Array.from(label).reduce((sum,c) => sum + c.codePointAt(0), 0) % palette.length;
   return palette[n];
 }
+
 function display(boxes) {
   $("list").replaceChildren();
   $("count").textContent = boxes.length + (boxes.length === 1 ? " object" : " objects");
@@ -51,6 +95,7 @@ function display(boxes) {
     $("list").append(li);
   }
 }
+
 async function loadPhoto(url, description, isObjectURL = false) {
   const ticket = ++imageTicket;
   photo = null; preview.hidden = true; $("empty").hidden = false; display([]); lock();
@@ -58,6 +103,7 @@ async function loadPhoto(url, description, isObjectURL = false) {
     const next = new Image(); next.src = url; await next.decode();
     if (ticket !== imageTicket) return;
     photo = next; preview.hidden = false; $("empty").hidden = true;
+    currentImageName = description;
     $("file-name").textContent = description; display([]);
     $("status").textContent = "Photo ready. Select Detect objects.";
   } catch {
@@ -67,9 +113,11 @@ async function loadPhoto(url, description, isObjectURL = false) {
     lock();
   }
 }
+
 function resetResults() {
   if (photo) {display([]); $("status").textContent = "Select Detect objects to apply this setting.";}
 }
+
 picker.addEventListener("change", () => {
   const file = picker.files[0];
   if (file) loadPhoto(URL.createObjectURL(file), file.name, true);
@@ -78,23 +126,32 @@ controls.addEventListener("change", resetResults);
 $("confidence").addEventListener("input", () => {
   $("threshold").textContent = $("confidence").value + "%"; resetResults();
 });
+
 $("detect").addEventListener("click", async () => {
   if (busy || !photo) return;
   busy = true; lock(); display([]);
+  const threshold = Number($("confidence").value) / 100;
   const selection = controls.value === "*" ? models : models.filter(m => m.id === controls.value);
   try {
     const boxes = [];
+    const t0 = performance.now();
     for (const model of selection) {
       $("status").textContent = "Running " + model.title + "…";
-      boxes.push(...await Detector.run(photo, model, Number($("confidence").value) / 100));
+      boxes.push(...await Detector.run(photo, model, threshold));
     }
+    const elapsedMs = performance.now() - t0;
     boxes.sort((a, b) => b.score - a.score); display(boxes);
-    $("status").textContent = boxes.length ? "Detection complete." : "No objects met this threshold.";
+    $("status").textContent = boxes.length
+      ? `Detection complete (${Math.round(elapsedMs)} ms).`
+      : "No objects met this threshold.";
+    await saveDetection(controls.value, currentImageName, threshold, boxes, elapsedMs);
   } catch (e) {
     $("status").textContent = "Detection failed. Check the model file and runtime in Network. " + e.message;
   } finally { busy = false; lock(); }
 });
+
 async function start() {
+  await initSupabase();
   try {
     if (!globalThis.ort) throw new Error("Browser runtime missing from /vendor/.");
     ort.env.wasm.wasmPaths = "/vendor/"; ort.env.wasm.numThreads = 1;

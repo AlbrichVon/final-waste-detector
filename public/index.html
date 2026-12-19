@@ -12,7 +12,7 @@
   <header><div class="mast"><span class="mark" aria-hidden="true">▣</span><span>Computer vision lab</span></div></header>
   <main>
     <h1>Photo detector</h1>
-    <p class="intro">Select a photo to locate objects and read their confidence scores.</p>
+    <p class="intro">Select a photo or start your live camera to locate objects and read their confidence scores.</p>
     <div class="workbench">
       <section class="tools" aria-label="Image and detector controls">
         <label for="detector">Detector</label><select id="detector" disabled></select>
@@ -24,11 +24,16 @@
         <label for="confidence" class="threshold">Confidence threshold <output id="threshold">25%</output></label>
         <input type="range" id="confidence" min="5" max="95" step="5" value="25">
         <button id="detect" class="primary" disabled>Detect objects</button>
+        <button id="camera-toggle" type="button" style="margin-top:.5rem;">Start live camera</button>
         <button id="download-image" type="button" disabled style="margin-top:.5rem;">Download annotated image</button>
         <p class="status" id="status" role="status" aria-live="polite">Loading detectors…</p>
       </section>
       <section class="viewer" aria-label="Preview and detections">
-        <div class="preview" id="preview"><p id="empty">Your photo will appear here.</p><canvas id="result" hidden aria-label="Photo with detection boxes"></canvas></div>
+        <div class="preview" id="preview">
+          <p id="empty">Your photo or camera feed will appear here.</p>
+          <video id="camera-video" autoplay playsinline muted hidden></video>
+          <canvas id="result" hidden aria-label="Photo with detection boxes"></canvas>
+        </div>
         <div class="results"><div class="result-heading"><h2>Detections</h2><span id="count">0 objects</span></div><ul id="list"></ul></div>
       </section>
     </div>

@@ -7,6 +7,8 @@ let sb = null;
 let currentImageName = "";
 let historyRows = [];
 let hasRenderedBoxes = false;
+let cameraStream = null;
+let cameraLoopActive = false;
 
 async function initSupabase() {
   try {
@@ -226,16 +228,19 @@ function color(label) {
   return palette[n];
 }
 
-function display(boxes) {
+function display(boxes, source = photo) {
   $("list").replaceChildren();
   $("count").textContent = boxes.length + (boxes.length === 1 ? " object" : " objects");
-  if (!photo) { hasRenderedBoxes = false; return; }
-  const ratio = Math.min(1, 1600 / Math.max(photo.naturalWidth, photo.naturalHeight));
-  preview.width = Math.max(1, Math.round(photo.naturalWidth * ratio));
-  preview.height = Math.max(1, Math.round(photo.naturalHeight * ratio));
+  if (!source) { hasRenderedBoxes = false; return; }
+  const w = source.naturalWidth || source.videoWidth;
+  const h = source.naturalHeight || source.videoHeight;
+  if (!w || !h) return;
+  const ratio = Math.min(1, 1600 / Math.max(w, h));
+  preview.width = Math.max(1, Math.round(w * ratio));
+  preview.height = Math.max(1, Math.round(h * ratio));
   const ctx = preview.getContext("2d");
-  ctx.drawImage(photo, 0, 0, preview.width, preview.height);
-  const sx = preview.width / photo.naturalWidth, sy = preview.height / photo.naturalHeight;
+  ctx.drawImage(source, 0, 0, preview.width, preview.height);
+  const sx = preview.width / w, sy = preview.height / h;
   const font = Math.max(15, Math.round(Math.max(preview.width, preview.height) / 35));
   ctx.font = "bold " + font + "px sans-serif"; ctx.lineWidth = Math.max(3, font / 5);
   for (const box of boxes) {
@@ -262,7 +267,60 @@ function display(boxes) {
   hasRenderedBoxes = true;
 }
 
+function stopCamera() {
+  cameraLoopActive = false;
+  if (cameraStream) {
+    cameraStream.getTracks().forEach(t => t.stop());
+    cameraStream = null;
+  }
+  const btn = $("camera-toggle");
+  if (btn) btn.textContent = "Start live camera";
+}
+
+async function toggleCamera() {
+  if (cameraLoopActive) {
+    stopCamera();
+    $("status").textContent = "Camera stopped.";
+    return;
+  }
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    const video = $("camera-video");
+    video.srcObject = cameraStream;
+    await video.play();
+    photo = null;
+    currentImageName = "live-camera";
+    $("empty").hidden = true;
+    preview.hidden = false;
+    cameraLoopActive = true;
+    $("camera-toggle").textContent = "Stop live camera";
+
+    const loop = async () => {
+      if (!cameraLoopActive) return;
+      if (models.length && video.readyState >= 2) {
+        const threshold = Number($("confidence").value) / 100;
+        const selection = controls.value === "*" ? models : models.filter(m => m.id === controls.value);
+        try {
+          const boxes = [];
+          const t0 = performance.now();
+          for (const model of selection) boxes.push(...await Detector.run(video, model, threshold));
+          boxes.sort((a, b) => b.score - a.score);
+          display(boxes, video);
+          $("status").textContent = `Live camera (${Math.round(performance.now() - t0)} ms) — ${boxes.length} object(s)`;
+        } catch (e) {
+          $("status").textContent = "Camera detection error: " + e.message;
+        }
+      }
+      if (cameraLoopActive) requestAnimationFrame(() => setTimeout(loop, 250));
+    };
+    loop();
+  } catch (err) {
+    $("status").textContent = "Camera access denied or unavailable: " + err.message;
+  }
+}
+
 async function loadPhoto(url, description, isObjectURL = false) {
+  stopCamera();
   const ticket = ++imageTicket;
   photo = null; preview.hidden = true; $("empty").hidden = false; display([]); lock();
   try {
@@ -326,6 +384,8 @@ async function start() {
   if (csvBtn) csvBtn.addEventListener("click", exportCsv);
   const dlBtn = $("download-image");
   if (dlBtn) dlBtn.addEventListener("click", downloadAnnotatedImage);
+  const camBtn = $("camera-toggle");
+  if (camBtn) camBtn.addEventListener("click", toggleCamera);
   const searchInput = $("history-search");
   if (searchInput) searchInput.addEventListener("input", renderHistory);
   const modelFilter = $("history-model-filter");
@@ -340,7 +400,7 @@ async function start() {
     if (!Array.isArray(models) || !models.length) throw new Error("The model list is empty.");
     if (models.length > 1) controls.add(new Option("All listed detectors", "*"));
     for (const m of models) controls.add(new Option(m.title, m.id));
-    $("status").textContent = "Choose a photo or try a sample.";
+    $("status").textContent = "Choose a photo, try a sample, or start live camera.";
     const res = await fetch("/samples.json");
     if (res.ok) for (const sample of await res.json()) {
       const button = document.createElement("button"); button.type = "button"; button.textContent = sample.title;

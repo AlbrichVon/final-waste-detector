@@ -58,6 +58,7 @@ async function refreshAuthUI() {
   if (adminPanel) adminPanel.hidden = currentRole !== "admin";
   if (currentRole === "admin") await loadAdminUsers();
   await loadHistory();
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 async function handleLogin() {
@@ -81,7 +82,14 @@ async function handleSignup() {
   if (data?.user) {
     await sb.from("profiles").upsert({ id: data.user.id, email: data.user.email, role: "user" });
   }
-  $("auth-status").textContent = "Account created! If email confirmation is on, check your inbox; otherwise log in.";
+  if (!data?.session) {
+    const { error: loginErr } = await sb.auth.signInWithPassword({ email, password });
+    if (loginErr) {
+      $("auth-status").textContent = "Account created! Please check your email to confirm, then log in.";
+      return;
+    }
+  }
+  $("auth-status").textContent = "";
   await refreshAuthUI();
 }
 

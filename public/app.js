@@ -9,6 +9,12 @@ let historyRows = [];
 let hasRenderedBoxes = false;
 let cameraStream = null;
 let cameraLoopActive = false;
+let cameraBoxes = [];
+let cameraInferBusy = false;
+let cameraLastMs = 0;
+
+// Offscreen canvas so Detector.run() always receives a decoded Image with naturalWidth/naturalHeight
+const captureCanvas = document.createElement("canvas");
 
 async function initSupabase() {
   try {
@@ -228,16 +234,22 @@ function color(label) {
   return palette[n];
 }
 
-function display(boxes, source = photo) {
-  $("list").replaceChildren();
-  $("count").textContent = boxes.length + (boxes.length === 1 ? " object" : " objects");
+function display(boxes, source = photo, updateList = true) {
+  if (updateList) {
+    $("list").replaceChildren();
+    $("count").textContent = boxes.length + (boxes.length === 1 ? " object" : " objects");
+  }
   if (!source) { hasRenderedBoxes = false; return; }
-  const w = source.naturalWidth || source.videoWidth;
-  const h = source.naturalHeight || source.videoHeight;
+  const w = source.naturalWidth || source.videoWidth || source.width;
+  const h = source.naturalHeight || source.videoHeight || source.height;
   if (!w || !h) return;
   const ratio = Math.min(1, 1600 / Math.max(w, h));
-  preview.width = Math.max(1, Math.round(w * ratio));
-  preview.height = Math.max(1, Math.round(h * ratio));
+  const targetW = Math.max(1, Math.round(w * ratio));
+  const targetH = Math.max(1, Math.round(h * ratio));
+  if (preview.width !== targetW || preview.height !== targetH) {
+    preview.width = targetW;
+    preview.height = targetH;
+  }
   const ctx = preview.getContext("2d");
   ctx.drawImage(source, 0, 0, preview.width, preview.height);
   const sx = preview.width / w, sy = preview.height / h;
@@ -255,20 +267,24 @@ function display(boxes, source = photo) {
     const ty = Math.max(0, y - font - 7);
     ctx.fillStyle = ink; ctx.fillRect(tx, ty, textWidth, font + 6);
     ctx.fillStyle = "#132c25"; ctx.fillText(text, tx + 5, ty + font);
-    const li = document.createElement("li"), dot = document.createElement("span");
-    dot.className = "dot"; dot.style.backgroundColor = ink;
-    li.append(dot, document.createTextNode(box.label));
-    if (models.length > 1) {
-      const from = document.createElement("span"); from.className = "model-name"; from.textContent = box.model; li.append(from);
+    if (updateList) {
+      const li = document.createElement("li"), dot = document.createElement("span");
+      dot.className = "dot"; dot.style.backgroundColor = ink;
+      li.append(dot, document.createTextNode(box.label));
+      if (models.length > 1) {
+        const from = document.createElement("span"); from.className = "model-name"; from.textContent = box.model; li.append(from);
+      }
+      const score = document.createElement("strong"); score.textContent = percent; li.append(score);
+      $("list").append(li);
     }
-    const score = document.createElement("strong"); score.textContent = percent; li.append(score);
-    $("list").append(li);
   }
   hasRenderedBoxes = true;
 }
 
 function stopCamera() {
   cameraLoopActive = false;
+  cameraBoxes = [];
+  cameraInferBusy = false;
   if (cameraStream) {
     cameraStream.getTracks().forEach(t => t.stop());
     cameraStream = null;
@@ -284,7 +300,9 @@ async function toggleCamera() {
     return;
   }
   try {
-    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 } }
+    });
     const video = $("camera-video");
     video.srcObject = cameraStream;
     await video.play();
@@ -293,27 +311,57 @@ async function toggleCamera() {
     $("empty").hidden = true;
     preview.hidden = false;
     cameraLoopActive = true;
+    cameraBoxes = [];
+    cameraInferBusy = false;
     $("camera-toggle").textContent = "Stop live camera";
+    $("status").textContent = "Live camera active — detecting in background…";
 
-    const loop = async () => {
+    // Smooth 30-60 FPS render loop (never blocks on AI)
+    const renderFrame = () => {
       if (!cameraLoopActive) return;
-      if (models.length && video.readyState >= 2) {
+      if (video.readyState >= 2) {
+        display(cameraBoxes, video, false);
+      }
+      requestAnimationFrame(renderFrame);
+    };
+    requestAnimationFrame(renderFrame);
+
+    // Background AI inference loop using a decoded snapshot Image from offscreen canvas
+    const inferFrame = async () => {
+      if (!cameraLoopActive) return;
+      if (!cameraInferBusy && models.length && video.readyState >= 2) {
+        cameraInferBusy = true;
         const threshold = Number($("confidence").value) / 100;
         const selection = controls.value === "*" ? models : models.filter(m => m.id === controls.value);
         try {
+          captureCanvas.width = video.videoWidth;
+          captureCanvas.height = video.videoHeight;
+          captureCanvas.getContext("2d").drawImage(video, 0, 0);
+
+          const snap = new Image();
+          snap.src = captureCanvas.toDataURL("image/jpeg", 0.85);
+          await snap.decode();
+
           const boxes = [];
           const t0 = performance.now();
-          for (const model of selection) boxes.push(...await Detector.run(video, model, threshold));
+          for (const model of selection) {
+            boxes.push(...await Detector.run(snap, model, threshold));
+          }
+          cameraLastMs = Math.round(performance.now() - t0);
           boxes.sort((a, b) => b.score - a.score);
-          display(boxes, video);
-          $("status").textContent = `Live camera (${Math.round(performance.now() - t0)} ms) — ${boxes.length} object(s)`;
+          cameraBoxes = boxes;
+          display(cameraBoxes, video, true);
+          $("status").textContent = `Live camera (AI: ${cameraLastMs} ms) — ${boxes.length} object(s)`;
         } catch (e) {
+          console.error("Camera detection error:", e);
           $("status").textContent = "Camera detection error: " + e.message;
+        } finally {
+          cameraInferBusy = false;
         }
       }
-      if (cameraLoopActive) requestAnimationFrame(() => setTimeout(loop, 250));
+      if (cameraLoopActive) setTimeout(inferFrame, 150);
     };
-    loop();
+    inferFrame();
   } catch (err) {
     $("status").textContent = "Camera access denied or unavailable: " + err.message;
   }
@@ -339,6 +387,11 @@ async function loadPhoto(url, description, isObjectURL = false) {
 }
 
 function resetResults() {
+  if (cameraLoopActive) {
+    cameraBoxes = [];
+    $("status").textContent = "Updating live camera detector…";
+    return;
+  }
   if (photo) { display([]); $("status").textContent = "Select Detect objects to apply this setting."; lock(); }
 }
 

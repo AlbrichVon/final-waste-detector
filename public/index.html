@@ -31,6 +31,29 @@
         <div class="results"><div class="result-heading"><h2>Detections</h2><span id="count">0 objects</span></div><ul id="list"></ul></div>
       </section>
     </div>
+
+    <section class="history-panel" aria-label="Detection history" style="margin-top:2rem;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+        <h2>Recent Detection History</h2>
+        <button type="button" id="refresh-history">Refresh history</button>
+      </div>
+      <p id="history-status" style="opacity:.8; font-size:.9rem;">Loading history from database…</p>
+      <div style="overflow-x:auto;">
+        <table style="width:100%; border-collapse:collapse; font-size:.9rem; text-align:left;">
+          <thead>
+            <tr style="border-bottom:1px solid rgba(255,255,255,.2);">
+              <th style="padding:.5rem;">Time</th>
+              <th style="padding:.5rem;">Image</th>
+              <th style="padding:.5rem;">Model</th>
+              <th style="padding:.5rem;">Objects Found</th>
+              <th style="padding:.5rem;">Speed</th>
+            </tr>
+          </thead>
+          <tbody id="history-body"></tbody>
+        </table>
+      </div>
+    </section>
+
     <footer>Photos are processed in this browser.<a href="/credits.html">Photo and software credits</a></footer>
   </main>
 </body>

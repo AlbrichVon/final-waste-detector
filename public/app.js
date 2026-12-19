@@ -47,6 +47,56 @@ async function saveDetection(modelId, imageName, threshold, boxes, inferenceMs) 
   }
 }
 
+async function loadHistory() {
+  const statusEl = $("history-status");
+  const tbody = $("history-body");
+  if (!statusEl || !tbody) return;
+  if (!sb) {
+    statusEl.textContent = "Database not connected yet.";
+    return;
+  }
+  statusEl.textContent = "Loading history…";
+  try {
+    const { data, error } = await sb
+      .from("detection_history")
+      .select("created_at, image_name, model_id, object_count, detections, inference_ms")
+      .order("created_at", { ascending: false })
+      .limit(15);
+
+    if (error) throw error;
+    tbody.replaceChildren();
+
+    if (!data || !data.length) {
+      statusEl.textContent = "No saved detections yet. Run a detection above to add one!";
+      return;
+    }
+
+    for (const row of data) {
+      const tr = document.createElement("tr");
+      tr.style.borderBottom = "1px solid rgba(255,255,255,.08)";
+
+      const time = new Date(row.created_at).toLocaleString();
+      const summary = Array.isArray(row.detections) && row.detections.length
+        ? row.detections.map(d => `${d.label} (${Math.round(d.score * 100)}%)`).join(", ")
+        : `${row.object_count ?? 0} objects`;
+
+      [time, row.image_name || "photo", row.model_id || "-", summary, `${row.inference_ms ?? "-"} ms`]
+        .forEach(text => {
+          const td = document.createElement("td");
+          td.style.padding = ".5rem";
+          td.textContent = text;
+          tr.append(td);
+        });
+
+      tbody.append(tr);
+    }
+    statusEl.textContent = `Showing latest ${data.length} record${data.length === 1 ? "" : "s"}.`;
+  } catch (err) {
+    console.error("Failed to load history:", err);
+    statusEl.textContent = "Could not load history: " + err.message;
+  }
+}
+
 function lock() {
   controls.disabled = busy || !models.length;
   picker.disabled = $("confidence").disabled = busy;
@@ -145,6 +195,7 @@ $("detect").addEventListener("click", async () => {
       ? `Detection complete (${Math.round(elapsedMs)} ms).`
       : "No objects met this threshold.";
     await saveDetection(controls.value, currentImageName, threshold, boxes, elapsedMs);
+    await loadHistory();
   } catch (e) {
     $("status").textContent = "Detection failed. Check the model file and runtime in Network. " + e.message;
   } finally { busy = false; lock(); }
@@ -152,6 +203,9 @@ $("detect").addEventListener("click", async () => {
 
 async function start() {
   await initSupabase();
+  await loadHistory();
+  const refreshBtn = $("refresh-history");
+  if (refreshBtn) refreshBtn.addEventListener("click", loadHistory);
   try {
     if (!globalThis.ort) throw new Error("Browser runtime missing from /vendor/.");
     ort.env.wasm.wasmPaths = "/vendor/"; ort.env.wasm.numThreads = 1;

@@ -19,127 +19,134 @@
     </div>
   </header>
   <main>
-    <section id="auth-panel" aria-label="Account login" style="margin-bottom:1.25rem; padding:1rem; border:1px solid rgba(16,57,47,.2); border-radius:8px; background:#f9fbfa;">
-      <div style="display:flex; gap:.6rem; flex-wrap:wrap; align-items:center;">
-        <strong style="margin-right:.25rem;">Account:</strong>
-        <input type="email" id="auth-email" placeholder="Email address" style="padding:.4rem .6rem; min-width:190px;">
-        <input type="password" id="auth-password" placeholder="Password (min 6 chars)" style="padding:.4rem .6rem; min-width:160px;">
-        <button id="auth-login" type="button">Log in</button>
-        <button id="auth-signup" type="button">Sign up</button>
-        <span id="auth-status" style="font-size:.86rem; opacity:.85;"></span>
+    <!-- Login / Sign Up Gate (shown BEFORE the Photo Detector) -->
+    <section id="auth-panel" aria-label="Account login" style="max-width:420px; margin:3rem auto; padding:2rem; border:1px solid rgba(16,57,47,.2); border-radius:12px; background:#f9fbfa; box-shadow:0 4px 16px rgba(16,57,47,.06);">
+      <h1 style="margin:0 0 .35rem; font-size:1.6rem;">Photo detector</h1>
+      <p style="margin:0 0 1.25rem; opacity:.8; font-size:.95rem;">Log in or create an account to access the recyclable waste detector, batch upload, and history.</p>
+      <div style="display:flex; flex-direction:column; gap:.75rem;">
+        <input type="email" id="auth-email" placeholder="Email address" style="padding:.6rem .75rem; font-size:.95rem;">
+        <input type="password" id="auth-password" placeholder="Password (min 6 chars)" style="padding:.6rem .75rem; font-size:.95rem;">
+        <div style="display:flex; gap:.5rem; margin-top:.25rem;">
+          <button id="auth-login" type="button" class="primary" style="flex:1;">Log in</button>
+          <button id="auth-signup" type="button" style="flex:1;">Sign up</button>
+        </div>
+        <p id="auth-status" style="font-size:.86rem; opacity:.9; margin:.25rem 0 0; min-height:1.2em;"></p>
       </div>
     </section>
 
-    <h1>Photo detector</h1>
-    <p class="intro">Select a photo, upload a batch of images, or start your live camera to locate objects and read their confidence scores.</p>
-    <div class="workbench">
-      <section class="tools" aria-label="Image and detector controls">
-        <label for="detector">Detector</label><select id="detector" disabled></select>
-        <label for="photo">Your photo (single)</label>
-        <input type="file" id="photo" accept="image/jpeg,image/png,image/webp">
-        <p class="small" id="file-name">JPG, PNG or WebP</p>
-        <p class="label">Try a sample</p>
-        <div id="samples" class="samples"></div>
-        <label for="confidence" class="threshold">Confidence threshold <output id="threshold">25%</output></label>
-        <input type="range" id="confidence" min="5" max="95" step="5" value="25">
-        <button id="detect" class="primary" disabled>Detect objects</button>
-        <button id="camera-toggle" type="button" style="margin-top:.5rem;">Start live camera</button>
-        <button id="download-image" type="button" disabled style="margin-top:.5rem;">Download annotated image</button>
+    <!-- Protected App Content (hidden until signed in) -->
+    <div id="app-content" hidden>
+      <h1>Photo detector</h1>
+      <p class="intro">Select a photo, upload a batch of images, or start your live camera to locate objects and read their confidence scores.</p>
+      <div class="workbench">
+        <section class="tools" aria-label="Image and detector controls">
+          <label for="detector">Detector</label><select id="detector" disabled></select>
+          <label for="photo">Your photo (single)</label>
+          <input type="file" id="photo" accept="image/jpeg,image/png,image/webp">
+          <p class="small" id="file-name">JPG, PNG or WebP</p>
+          <p class="label">Try a sample</p>
+          <div id="samples" class="samples"></div>
+          <label for="confidence" class="threshold">Confidence threshold <output id="threshold">25%</output></label>
+          <input type="range" id="confidence" min="5" max="95" step="5" value="25">
+          <button id="detect" class="primary" disabled>Detect objects</button>
+          <button id="camera-toggle" type="button" style="margin-top:.5rem;">Start live camera</button>
+          <button id="download-image" type="button" disabled style="margin-top:.5rem;">Download annotated image</button>
 
-        <hr style="margin:1rem 0; border:none; border-top:1px solid rgba(16,57,47,.15);">
-        <label for="batch-photos">Batch upload (multiple images)</label>
-        <input type="file" id="batch-photos" accept="image/jpeg,image/png,image/webp" multiple>
-        <button id="run-batch" type="button" style="margin-top:.4rem;" disabled>Run batch detection</button>
+          <hr style="margin:1rem 0; border:none; border-top:1px solid rgba(16,57,47,.15);">
+          <label for="batch-photos">Batch upload (multiple images)</label>
+          <input type="file" id="batch-photos" accept="image/jpeg,image/png,image/webp" multiple>
+          <button id="run-batch" type="button" style="margin-top:.4rem;" disabled>Run batch detection</button>
 
-        <p class="status" id="status" role="status" aria-live="polite">Loading detectors…</p>
+          <p class="status" id="status" role="status" aria-live="polite">Loading detectors…</p>
+        </section>
+        <section class="viewer" aria-label="Preview and detections">
+          <div class="preview" id="preview">
+            <p id="empty">Your photo or camera feed will appear here.</p>
+            <video id="camera-video" autoplay playsinline muted hidden></video>
+            <canvas id="result" hidden aria-label="Photo with detection boxes"></canvas>
+          </div>
+          <div class="results"><div class="result-heading"><h2>Detections</h2><span id="count">0 objects</span></div><ul id="list"></ul></div>
+        </section>
+      </div>
+
+      <section id="batch-section" hidden style="margin-top:2rem;">
+        <h2>Batch Detection Results</h2>
+        <div id="batch-results" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:1rem; margin-top:.75rem;"></div>
       </section>
-      <section class="viewer" aria-label="Preview and detections">
-        <div class="preview" id="preview">
-          <p id="empty">Your photo or camera feed will appear here.</p>
-          <video id="camera-video" autoplay playsinline muted hidden></video>
-          <canvas id="result" hidden aria-label="Photo with detection boxes"></canvas>
+
+      <section id="admin-panel" hidden style="margin-top:2rem; padding:1rem; border:1px solid rgba(16,57,47,.25); border-radius:8px; background:#f9fbfa;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+          <h2 style="margin:0;">Admin Panel — User Management</h2>
+          <button id="refresh-users" type="button">Refresh users</button>
         </div>
-        <div class="results"><div class="result-heading"><h2>Detections</h2><span id="count">0 objects</span></div><ul id="list"></ul></div>
+        <p id="admin-status" style="font-size:.88rem; opacity:.85; margin:.5rem 0;">Loading users…</p>
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:.9rem; text-align:left;">
+            <thead>
+              <tr style="border-bottom:1px solid rgba(16,57,47,.25);">
+                <th style="padding:.5rem;">Email</th>
+                <th style="padding:.5rem;">Role</th>
+                <th style="padding:.5rem;">Created</th>
+                <th style="padding:.5rem;">Action</th>
+              </tr>
+            </thead>
+            <tbody id="admin-users-body"></tbody>
+          </table>
+        </div>
       </section>
+
+      <section class="history-panel" aria-label="Detection history" style="margin-top:2rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+          <h2>Recent Detection History</h2>
+          <div style="display:flex; gap:.5rem; flex-wrap:wrap;">
+            <button type="button" id="export-csv">Export CSV</button>
+            <button type="button" id="refresh-history">Refresh history</button>
+          </div>
+        </div>
+
+        <div id="stats-bar" style="display:flex; gap:1rem; flex-wrap:wrap; margin:.75rem 0; font-size:.9rem;">
+          <span style="padding:.35rem .7rem; border:1px solid rgba(16,57,47,.25); border-radius:6px;">Total runs: <strong id="stat-runs">0</strong></span>
+          <span style="padding:.35rem .7rem; border:1px solid rgba(16,57,47,.25); border-radius:6px;">Objects found: <strong id="stat-objects">0</strong></span>
+          <span style="padding:.35rem .7rem; border:1px solid rgba(16,57,47,.25); border-radius:6px;">Avg speed: <strong id="stat-speed">0 ms</strong></span>
+        </div>
+
+        <div id="analytics-charts" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:1rem; margin-bottom:1rem;">
+          <div style="padding:.8rem; border:1px solid rgba(16,57,47,.16); border-radius:8px; background:#f9fbfa;">
+            <h3 style="margin:0 0 .5rem; font-size:.95rem;">Runs by Model</h3>
+            <div id="chart-models">No data yet.</div>
+          </div>
+          <div style="padding:.8rem; border:1px solid rgba(16,57,47,.16); border-radius:8px; background:#f9fbfa;">
+            <h3 style="margin:0 0 .5rem; font-size:.95rem;">Objects by Class</h3>
+            <div id="chart-classes">No data yet.</div>
+          </div>
+        </div>
+
+        <div style="display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:.75rem;">
+          <input type="search" id="history-search" placeholder="Search image or object label…" style="flex:1; min-width:180px; padding:.4rem .6rem;">
+          <select id="history-model-filter" style="padding:.4rem .6rem;">
+            <option value="">All models</option>
+          </select>
+        </div>
+
+        <p id="history-status" style="opacity:.8; font-size:.9rem;">Loading history from database…</p>
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:.9rem; text-align:left;">
+            <thead>
+              <tr style="border-bottom:1px solid rgba(16,57,47,.25);">
+                <th style="padding:.5rem;">Time</th>
+                <th style="padding:.5rem;">Image</th>
+                <th style="padding:.5rem;">Model</th>
+                <th style="padding:.5rem;">Objects Found</th>
+                <th style="padding:.5rem;">Speed</th>
+              </tr>
+            </thead>
+            <tbody id="history-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer>Photos are processed in this browser.<a href="/credits.html">Photo and software credits</a></footer>
     </div>
-
-    <section id="batch-section" hidden style="margin-top:2rem;">
-      <h2>Batch Detection Results</h2>
-      <div id="batch-results" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:1rem; margin-top:.75rem;"></div>
-    </section>
-
-    <section id="admin-panel" hidden style="margin-top:2rem; padding:1rem; border:1px solid rgba(16,57,47,.25); border-radius:8px; background:#f9fbfa;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
-        <h2 style="margin:0;">Admin Panel — User Management</h2>
-        <button id="refresh-users" type="button">Refresh users</button>
-      </div>
-      <p id="admin-status" style="font-size:.88rem; opacity:.85; margin:.5rem 0;">Loading users…</p>
-      <div style="overflow-x:auto;">
-        <table style="width:100%; border-collapse:collapse; font-size:.9rem; text-align:left;">
-          <thead>
-            <tr style="border-bottom:1px solid rgba(16,57,47,.25);">
-              <th style="padding:.5rem;">Email</th>
-              <th style="padding:.5rem;">Role</th>
-              <th style="padding:.5rem;">Created</th>
-              <th style="padding:.5rem;">Action</th>
-            </tr>
-          </thead>
-          <tbody id="admin-users-body"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="history-panel" aria-label="Detection history" style="margin-top:2rem;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
-        <h2>Recent Detection History</h2>
-        <div style="display:flex; gap:.5rem; flex-wrap:wrap;">
-          <button type="button" id="export-csv">Export CSV</button>
-          <button type="button" id="refresh-history">Refresh history</button>
-        </div>
-      </div>
-
-      <div id="stats-bar" style="display:flex; gap:1rem; flex-wrap:wrap; margin:.75rem 0; font-size:.9rem;">
-        <span style="padding:.35rem .7rem; border:1px solid rgba(16,57,47,.25); border-radius:6px;">Total runs: <strong id="stat-runs">0</strong></span>
-        <span style="padding:.35rem .7rem; border:1px solid rgba(16,57,47,.25); border-radius:6px;">Objects found: <strong id="stat-objects">0</strong></span>
-        <span style="padding:.35rem .7rem; border:1px solid rgba(16,57,47,.25); border-radius:6px;">Avg speed: <strong id="stat-speed">0 ms</strong></span>
-      </div>
-
-      <div id="analytics-charts" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:1rem; margin-bottom:1rem;">
-        <div style="padding:.8rem; border:1px solid rgba(16,57,47,.16); border-radius:8px; background:#f9fbfa;">
-          <h3 style="margin:0 0 .5rem; font-size:.95rem;">Runs by Model</h3>
-          <div id="chart-models">No data yet.</div>
-        </div>
-        <div style="padding:.8rem; border:1px solid rgba(16,57,47,.16); border-radius:8px; background:#f9fbfa;">
-          <h3 style="margin:0 0 .5rem; font-size:.95rem;">Objects by Class</h3>
-          <div id="chart-classes">No data yet.</div>
-        </div>
-      </div>
-
-      <div style="display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:.75rem;">
-        <input type="search" id="history-search" placeholder="Search image or object label…" style="flex:1; min-width:180px; padding:.4rem .6rem;">
-        <select id="history-model-filter" style="padding:.4rem .6rem;">
-          <option value="">All models</option>
-        </select>
-      </div>
-
-      <p id="history-status" style="opacity:.8; font-size:.9rem;">Loading history from database…</p>
-      <div style="overflow-x:auto;">
-        <table style="width:100%; border-collapse:collapse; font-size:.9rem; text-align:left;">
-          <thead>
-            <tr style="border-bottom:1px solid rgba(16,57,47,.25);">
-              <th style="padding:.5rem;">Time</th>
-              <th style="padding:.5rem;">Image</th>
-              <th style="padding:.5rem;">Model</th>
-              <th style="padding:.5rem;">Objects Found</th>
-              <th style="padding:.5rem;">Speed</th>
-            </tr>
-          </thead>
-          <tbody id="history-body"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <footer>Photos are processed in this browser.<a href="/credits.html">Photo and software credits</a></footer>
   </main>
 </body>
 </html>

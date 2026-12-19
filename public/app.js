@@ -34,15 +34,18 @@ async function refreshAuthUI() {
   const label = $("auth-user-label");
   const logoutBtn = $("auth-logout");
   const authPanel = $("auth-panel");
+  const appContent = $("app-content");
   const adminPanel = $("admin-panel");
   if (!sb) return;
   const { data } = await sb.auth.getUser();
   currentUser = data?.user || null;
   if (!currentUser) {
+    stopCamera();
     currentRole = "guest";
     if (label) label.textContent = "Not signed in";
     if (logoutBtn) logoutBtn.hidden = true;
     if (authPanel) authPanel.hidden = false;
+    if (appContent) appContent.hidden = true;
     if (adminPanel) adminPanel.hidden = true;
     return;
   }
@@ -51,8 +54,10 @@ async function refreshAuthUI() {
   if (label) label.textContent = `${currentUser.email} (${currentRole})`;
   if (logoutBtn) logoutBtn.hidden = false;
   if (authPanel) authPanel.hidden = true;
+  if (appContent) appContent.hidden = false;
   if (adminPanel) adminPanel.hidden = currentRole !== "admin";
   if (currentRole === "admin") await loadAdminUsers();
+  await loadHistory();
 }
 
 async function handleLogin() {
@@ -563,7 +568,6 @@ $("detect").addEventListener("click", async () => {
 async function start() {
   await initSupabase();
   await refreshAuthUI();
-  await loadHistory();
 
   $("auth-login")?.addEventListener("click", handleLogin);
   $("auth-signup")?.addEventListener("click", handleSignup);

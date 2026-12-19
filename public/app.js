@@ -5,6 +5,8 @@ const controls = $("detector"), picker = $("photo"), preview = $("result");
 let models = [], photo = null, busy = false, imageTicket = 0;
 let sb = null;
 let currentImageName = "";
+let historyRows = [];
+let hasRenderedBoxes = false;
 
 async function initSupabase() {
   try {
@@ -47,10 +49,69 @@ async function saveDetection(modelId, imageName, threshold, boxes, inferenceMs) 
   }
 }
 
-async function loadHistory() {
+function formatSummary(row) {
+  return Array.isArray(row.detections) && row.detections.length
+    ? row.detections.map(d => `${d.label} (${Math.round(d.score * 100)}%)`).join(", ")
+    : `${row.object_count ?? 0} objects`;
+}
+
+function updateStats(rows) {
+  const runsEl = $("stat-runs"), objEl = $("stat-objects"), spdEl = $("stat-speed");
+  if (!runsEl || !objEl || !spdEl) return;
+  runsEl.textContent = String(rows.length);
+  const totalObjects = rows.reduce((sum, r) => sum + (Number(r.object_count) || 0), 0);
+  objEl.textContent = String(totalObjects);
+  const validSpeeds = rows.map(r => Number(r.inference_ms)).filter(n => !Number.isNaN(n) && n > 0);
+  const avg = validSpeeds.length ? Math.round(validSpeeds.reduce((a, b) => a + b, 0) / validSpeeds.length) : 0;
+  spdEl.textContent = `${avg} ms`;
+}
+
+function renderHistory() {
   const statusEl = $("history-status");
   const tbody = $("history-body");
   if (!statusEl || !tbody) return;
+
+  const query = ($("history-search")?.value || "").trim().toLowerCase();
+  const modelFilter = $("history-model-filter")?.value || "";
+
+  const filtered = historyRows.filter(row => {
+    if (modelFilter && row.model_id !== modelFilter) return false;
+    if (!query) return true;
+    const hay = `${row.image_name || ""} ${row.model_id || ""} ${formatSummary(row)}`.toLowerCase();
+    return hay.includes(query);
+  });
+
+  tbody.replaceChildren();
+  updateStats(filtered);
+
+  if (!historyRows.length) {
+    statusEl.textContent = "No saved detections yet. Run a detection above to add one!";
+    return;
+  }
+  if (!filtered.length) {
+    statusEl.textContent = "No records match your search/filter.";
+    return;
+  }
+
+  for (const row of filtered) {
+    const tr = document.createElement("tr");
+    tr.style.borderBottom = "1px solid rgba(16,57,47,.1)";
+    const time = new Date(row.created_at).toLocaleString();
+    [time, row.image_name || "photo", row.model_id || "-", formatSummary(row), `${row.inference_ms ?? "-"} ms`]
+      .forEach(text => {
+        const td = document.createElement("td");
+        td.style.padding = ".5rem";
+        td.textContent = text;
+        tr.append(td);
+      });
+    tbody.append(tr);
+  }
+  statusEl.textContent = `Showing ${filtered.length} of ${historyRows.length} record${historyRows.length === 1 ? "" : "s"}.`;
+}
+
+async function loadHistory() {
+  const statusEl = $("history-status");
+  if (!statusEl) return;
   if (!sb) {
     statusEl.textContent = "Database not connected yet.";
     return;
@@ -61,46 +122,63 @@ async function loadHistory() {
       .from("detection_history")
       .select("created_at, image_name, model_id, object_count, detections, inference_ms")
       .order("created_at", { ascending: false })
-      .limit(15);
-
+      .limit(100);
     if (error) throw error;
-    tbody.replaceChildren();
+    historyRows = data || [];
 
-    if (!data || !data.length) {
-      statusEl.textContent = "No saved detections yet. Run a detection above to add one!";
-      return;
+    const filterSelect = $("history-model-filter");
+    if (filterSelect) {
+      const prev = filterSelect.value;
+      const uniqueModels = [...new Set(historyRows.map(r => r.model_id).filter(Boolean))];
+      filterSelect.replaceChildren(new Option("All models", ""));
+      for (const id of uniqueModels) filterSelect.add(new Option(id, id));
+      filterSelect.value = uniqueModels.includes(prev) ? prev : "";
     }
-
-    for (const row of data) {
-      const tr = document.createElement("tr");
-      tr.style.borderBottom = "1px solid rgba(255,255,255,.08)";
-
-      const time = new Date(row.created_at).toLocaleString();
-      const summary = Array.isArray(row.detections) && row.detections.length
-        ? row.detections.map(d => `${d.label} (${Math.round(d.score * 100)}%)`).join(", ")
-        : `${row.object_count ?? 0} objects`;
-
-      [time, row.image_name || "photo", row.model_id || "-", summary, `${row.inference_ms ?? "-"} ms`]
-        .forEach(text => {
-          const td = document.createElement("td");
-          td.style.padding = ".5rem";
-          td.textContent = text;
-          tr.append(td);
-        });
-
-      tbody.append(tr);
-    }
-    statusEl.textContent = `Showing latest ${data.length} record${data.length === 1 ? "" : "s"}.`;
+    renderHistory();
   } catch (err) {
     console.error("Failed to load history:", err);
     statusEl.textContent = "Could not load history: " + err.message;
   }
 }
 
+function exportCsv() {
+  if (!historyRows.length) return;
+  const header = ["Time", "Image", "Model", "Object Count", "Objects Found", "Speed (ms)"];
+  const escape = v => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  const lines = [
+    header.join(","),
+    ...historyRows.map(r => [
+      new Date(r.created_at).toISOString(),
+      r.image_name || "photo",
+      r.model_id || "",
+      r.object_count ?? 0,
+      formatSummary(r),
+      r.inference_ms ?? ""
+    ].map(escape).join(","))
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `detection-history-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function downloadAnnotatedImage() {
+  if (!hasRenderedBoxes || preview.hidden) return;
+  const a = document.createElement("a");
+  a.href = preview.toDataURL("image/png");
+  const base = (currentImageName || "detection").replace(/\.[^.]+$/, "");
+  a.download = `${base}-detected.png`;
+  a.click();
+}
+
 function lock() {
   controls.disabled = busy || !models.length;
   picker.disabled = $("confidence").disabled = busy;
   $("detect").disabled = busy || !models.length || !photo;
+  const dlBtn = $("download-image");
+  if (dlBtn) dlBtn.disabled = busy || !hasRenderedBoxes || preview.hidden;
   $("samples").querySelectorAll("button").forEach(button => button.disabled = busy);
 }
 
@@ -114,7 +192,7 @@ function color(label) {
 function display(boxes) {
   $("list").replaceChildren();
   $("count").textContent = boxes.length + (boxes.length === 1 ? " object" : " objects");
-  if (!photo) return;
+  if (!photo) { hasRenderedBoxes = false; return; }
   const ratio = Math.min(1, 1600 / Math.max(photo.naturalWidth, photo.naturalHeight));
   preview.width = Math.max(1, Math.round(photo.naturalWidth * ratio));
   preview.height = Math.max(1, Math.round(photo.naturalHeight * ratio));
@@ -144,6 +222,7 @@ function display(boxes) {
     const score = document.createElement("strong"); score.textContent = percent; li.append(score);
     $("list").append(li);
   }
+  hasRenderedBoxes = true;
 }
 
 async function loadPhoto(url, description, isObjectURL = false) {
@@ -165,7 +244,7 @@ async function loadPhoto(url, description, isObjectURL = false) {
 }
 
 function resetResults() {
-  if (photo) {display([]); $("status").textContent = "Select Detect objects to apply this setting.";}
+  if (photo) { display([]); $("status").textContent = "Select Detect objects to apply this setting."; lock(); }
 }
 
 picker.addEventListener("change", () => {
@@ -206,6 +285,15 @@ async function start() {
   await loadHistory();
   const refreshBtn = $("refresh-history");
   if (refreshBtn) refreshBtn.addEventListener("click", loadHistory);
+  const csvBtn = $("export-csv");
+  if (csvBtn) csvBtn.addEventListener("click", exportCsv);
+  const dlBtn = $("download-image");
+  if (dlBtn) dlBtn.addEventListener("click", downloadAnnotatedImage);
+  const searchInput = $("history-search");
+  if (searchInput) searchInput.addEventListener("input", renderHistory);
+  const modelFilter = $("history-model-filter");
+  if (modelFilter) modelFilter.addEventListener("change", renderHistory);
+
   try {
     if (!globalThis.ort) throw new Error("Browser runtime missing from /vendor/.");
     ort.env.wasm.wasmPaths = "/vendor/"; ort.env.wasm.numThreads = 1;
@@ -219,10 +307,10 @@ async function start() {
     const res = await fetch("/samples.json");
     if (res.ok) for (const sample of await res.json()) {
       const button = document.createElement("button"); button.type = "button"; button.textContent = sample.title;
-      button.onclick = () => {picker.value = "";loadPhoto(sample.file, sample.description);};
+      button.onclick = () => { picker.value = ""; loadPhoto(sample.file, sample.description); };
       $("samples").append(button);
     }
-  } catch (e) {$("status").textContent = e.message;}
+  } catch (e) { $("status").textContent = e.message; }
   lock();
 }
 start();
